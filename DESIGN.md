@@ -11,7 +11,7 @@ account, and records the outcome plus the evidence it used in a `Resolution` acc
 host program can read.
 
 Out of scope: trading, custody of funds, fees, a token, mainnet operation, posting historical
-updates from Hermes (it needs an API key, see §6).
+updates from Hermes (it requires a Pyth API key, see §5.1).
 
 ## 2. Accounts
 
@@ -43,8 +43,8 @@ Parameters are immutable after creation.
 
 ### 2.2 Evidence snapshot (written on-chain at resolve time)
 
-The push-feed account keeps only its latest update and is overwritten, and Hermes history needs
-an API key, so the program copies everything a verifier needs into the `Resolution` account:
+The push-feed account keeps only its latest update and is overwritten, and Hermes requires a Pyth
+API key (§5.1), so the program copies everything a verifier needs into the `Resolution` account:
 
 | Field | Type | Source |
 | --- | --- | --- |
@@ -122,8 +122,30 @@ Mitigations in scope:
 - **Tests and docs for the missed-window case** under both policies, so hosts know what
   happens.
 
-Not in scope: posting a specific historical update. That would need Hermes, which requires an
-API key, and a resolver that cannot be run with free public infrastructure is not a public good.
+Not in scope: posting a specific historical update. That would need Hermes, which requires a
+Pyth API key (§5.1), and a resolver that cannot be run with free public infrastructure is not a
+public good.
+
+### 5.1 Source: Hermes requires an API key
+
+Pyth's developer documentation states that every request to `hermes.pyth.network` needs a Pyth
+API key since 26 Aug 2026:
+
+- https://docs.pyth.network/pro/pyth-core-upgrade (also served as `.mdx`): "Hermes now requires
+  a Pyth API Key." and "Required for everyone who calls Hermes. ... Send the key in an
+  `Authorization: Bearer` header. Without it, requests fail with authentication errors."
+- https://docs.pyth.network/llms-price-feeds-core.txt: "Since **August 26, 2026**, every
+  `hermes.pyth.network` request requires a Pyth API Key. ... The on-chain Pyth contracts stay
+  permissionless and need no key."
+
+Our own observation, to show it is not only documentation: on 28 Nov 2026 at 20:26 (Asia/Nicosia),
+an unauthenticated
+`GET https://hermes.pyth.network/v2/updates/price/latest?ids[]=ef0d8b6fda2ceba41da15d4095d1da392a0d2f8ed0c6c7bc0f4cfac8c280b56d`
+(SOL/USD) returned HTTP 401 with body `unauthorized`. The feed-metadata route
+`GET /v2/price_feeds?query=sol&asset_type=crypto` returned HTTP 200 without a key in the same
+minute, so the requirement applies to price data, not to all routes. We did not test a keyed
+request and hold no key. We make no claim about what a keyed Hermes request returns, including
+how far back it can serve a price at a given time.
 
 Related, confirmed on Pyth's developer forum: on 15 Nov 2026 Pyth deprecated the sponsored
 Solana push updates for a list of feeds that includes Crypto.BTC/USD and Crypto.ETH/USD, and on
