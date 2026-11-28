@@ -1,7 +1,10 @@
 # pm-pyth-resolver design
 
-Status: design, 28 Nov 2026. Nothing here is implemented yet. This document is written so
-reviewers can find flaws before the code exists; changes are made in the open.
+Status: M1 (localnet only). The program, the shared rules crate and the verifier skeleton are
+implemented and tested on a local validator; there is no devnet or mainnet deployment. §4 to §8
+describe what the code does; the README lists exactly what works today. This document was first
+written before the code and changed where the first build taught us something; the changes are
+in the commit history.
 
 ## 1. Goal and scope
 
@@ -39,7 +42,14 @@ discriminator, fixed layout so hosts can read it without the crate:
 | `outcome` | u8 | resolve | `0 = None`, `1 = Yes`, `2 = No` |
 | **evidence snapshot** | | resolve | see §2.2 |
 
-Parameters are immutable after creation.
+Parameters are immutable after creation. The account is 237 bytes including the 8-byte Anchor
+discriminator `sha256("account:Resolution")[..8]`. Byte offsets (including the discriminator):
+`version` 8, `bump` 9, `host` 10, `market_id` 42, `feed_id` 50, `strike` 82, `strike_expo` 90,
+`comparison` 94, `expiry_ts` 95, `policy` 103, `max_lag_secs` 104, `max_conf_bps` 108,
+`status` 110, `outcome` 111, `ev_price` 112, `ev_conf` 120, `ev_exponent` 128,
+`ev_publish_time` 132, `ev_prev_publish_time` 140, `ev_posted_slot` 148, `ev_price_account` 156,
+`ev_boundary` 188, `resolve_slot` 189, `resolve_ts` 197, `resolver` 205. A Rust unit test pins
+these offsets and the TypeScript decoder uses them.
 
 ### 2.2 Evidence snapshot (written on-chain at resolve time)
 
@@ -67,21 +77,30 @@ truth because logs can be truncated.
 
 - `create_market(market_id, params)`: creates the `Resolution` PDA with status `Pending`.
   Rejects invalid parameters (non-positive strike, exponent out of range, `max_conf_bps` 0 or
-  above 10 000, zero feed id, `policy` unknown, `BoundedLag` with `max_lag_secs = 0`).
+  above 10 000, zero feed id, `comparison` other than 0, `expiry_ts` not positive, `policy`
+  unknown, `Strict` with `max_lag_secs != 0`, `BoundedLag` with `max_lag_secs = 0`).
+  → `InvalidParams`
 - `resolve()`: permissionless. Accounts: the `Resolution` (writable), the `PriceUpdateV2`
   account, the resolver (signer, pays the fee). Applies §4, then writes the outcome and §2.2.
 
 ## 4. The six `resolve` checks
 
 Each failure has its own error code; a rejected call changes nothing, so the market stays
-`Pending` and can be resolved later with a valid update.
+`Pending` and can be resolved later with a valid update. The list is in the order of the
+design; the code evaluates the cheap checks first (6, then the expiry clock), then 1, then the
+rest in order 2, 3, 4, 5. Error codes are `ResolverError` in declaration order from 6000.
 
 1. **Owner is the Pyth receiver.** The account owner must be the Pyth Solana Receiver program
    `rec5EKMGg6MxZYaMdyBfgwp4d5rB9T1VQH5pJv5LtFJ` (the owner observed on the devnet SOL/USD
-   account on 28 Nov 2026), and the data must deserialize as `PriceUpdateV2`. Pyth's docs also
-   describe a "Pyth Core Compatible" receiver whose price feed accounts receive the same
-   sponsored updates; whether to accept its owner as well is an open question for M1 and will
-   be decided with a test, not assumed. → `WrongOwner`, `InvalidPriceAccount`
+   account on 28 Nov 2026) **or** the Pyth Core Compatible receiver
+   `rec2HHDDnjLfj4kE7VyEtFA1HPGQLK33259532cRyHp`, and the data must deserialize as
+   `PriceUpdateV2`. Decision (M1): both owners are accepted. Pyth's docs say sponsored updates
+   reach the price feed accounts of both programs and that both contracts keep the same
+   interface, and `pyth-solana-receiver-sdk` 2.0.0 uses the same `PriceUpdateV2` type for both
+   (its `pro-compatible` feature only switches the program id). A localnet test confirms an
+   account owned by the Compatible receiver id is accepted and that a system-owned or
+   forged-owner account is rejected. The test uses a preloaded account; we have not run the
+   Compatible receiver program itself. → `WrongOwner`, `InvalidPriceAccount`
 2. **Full verification.** `verification_level` must be `Full` (all guardian signatures
    checked), not `Partial`. → `PartialVerification`
 3. **Feed id.** `price_message.feed_id` must equal the market's `feed_id`. → `WrongFeedId`
@@ -89,11 +108,15 @@ Each failure has its own error code; a rejected call changes nothing, so the mar
    the way to identify the single unique update for any moment in time (doc comment on
    `PriceFeedMessage.prev_publish_time` in `pythnet-sdk`). Under `BoundedLag` (§5) the rule is
    relaxed to `expiry_ts <= publish_time <= expiry_ts + max_lag_secs`, and `ev_boundary` records
-   whether the strict rule held anyway. In both policies the program also requires the cluster
-   clock to be at or after `expiry_ts` and `publish_time` not after the cluster clock.
-   → `TooEarly`, `NotBoundaryUpdate`, `PriceAfterWindow`, `FuturePrice`
+   whether the strict rule held anyway. `Strict` is the default; `BoundedLag` is an explicit
+   per-market choice at creation. In both policies the program also requires the cluster clock
+   to be at or after `expiry_ts`, `publish_time` not after the cluster clock, and `publish_time`
+   not before `expiry_ts`. → `TooEarly`, `FuturePrice`, `PublishBeforeExpiry`,
+   `NotBoundaryUpdate` (strict: `prev_publish_time >= expiry_ts`), `PriceAfterWindow`
+   (bounded lag: `publish_time > expiry_ts + max_lag_secs`)
 5. **Confidence ratio.** `conf × 10 000 <= price × max_conf_bps`, in integer arithmetic, with
-   `price > 0` and the exponent in [-18, 0]. → `LowConfidence`, `NonPositivePrice`, `BadExponent`
+   `price > 0` and the exponent in [-18, 0]. The price-sign and exponent checks run before the
+   ratio. → `NonPositivePrice`, `BadExponent`, `LowConfidence`
 6. **No double settle.** `status` must be `Pending`. → `AlreadyResolved`
 
 Outcome: compare `price × 10^exponent` with `strike × 10^strike_expo` exactly (both scaled to
@@ -171,24 +194,35 @@ Pro API key). The resolver never treats a stale account as valid: it is rejected
 ## 7. Toolchain
 
 `pyth-solana-receiver-sdk` 1.x depends on `anchor-lang ^0.32.1`; 2.0.0 depends on
-`anchor-lang ^1.0.2` (crates.io, checked 28 Nov 2026). The program will use **Anchor 1.2.2** and
-**pyth-solana-receiver-sdk 2.0.0** (crates.io: SDK 2.0.0 depends on `anchor-lang ^1.0.2`; 1.2.2
-satisfies that range), on the Solana CLI / Agave toolchain, recorded in `Cargo.lock`. Anchor 0.30
-is not compatible.
+`anchor-lang ^1.0.2` (crates.io, checked 28 Nov 2026). Decided on the first build: **Anchor
+`anchor-lang` 1.2.2 with `pyth-solana-receiver-sdk` 2.0.0** (which pulls `pythnet-sdk` 3.0.0;
+1.2.2 satisfies the SDK's `^1.0.2` range), pinned in `Cargo.lock`. Anchor 0.30 is not compatible
+with either SDK line, and the Anchor CLI is not used: the program is built with `cargo-build-sbf`
+from the Solana/Agave CLI (4.4.2 on the build machine, platform-tools v1.57) and the tests use a
+hand-written client. Host-side Rust tests need Rust 1.89 or newer (the `anchor-lang` 1.2.2
+minimum).
 
-## 8. Verifier: `pyth-resolve-verify` (M2)
+## 8. Verifier: `pyth-resolve-verify` (M1 skeleton, full tool in M2)
 
-TypeScript CLI. Given a `Resolution` account (or a settlement transaction) it:
+TypeScript CLI. Given a `Resolution` account (files from `solana account --output json`, or an
+RPC URL and the account address) it:
 
-1. reads the evidence snapshot from the account;
-2. checks the settlement transaction referenced `ev_price_account`, owned by the Pyth receiver;
-3. re-runs the market's policy on the stored evidence with the same rules as the program;
-4. prints PASS, or FAIL with a named reason (wrong feed, publish before expiry, not the boundary
-   update, confidence too wide, outcome mismatch).
+1. reads the evidence snapshot from the account (M1, implemented);
+2. re-runs the market's policy on the stored evidence at `resolve_ts` with the same rules as the
+   program, and recomputes the outcome and the boundary flag (M1, implemented);
+3. optionally cross-checks the price account named in the evidence, as information only, because
+   a push-feed account is overwritten by newer updates (M1, implemented);
+4. prints PASS, or FAIL with a named reason (stored evidence fails a rule, outcome mismatch,
+   boundary flag mismatch, not resolved);
+5. checks the settlement transaction referenced `ev_price_account`, owned by the Pyth receiver,
+   and compares the settlement with Pyth's price history (M2, not implemented; `--history` exits
+   with code 3).
 
-Because the evidence is on-chain, no Hermes call is needed. It uses `@solana/web3.js` and its own
-`PriceUpdateV2` decoder. It does **not** use `@pythnetwork/price-service-client`, which npm marks
-deprecated, nor `@pythnetwork/hermes-client`.
+The evidence does not record the verification level; the program refuses anything but `Full`,
+and the verifier assumes it. Because the evidence is on-chain, no Hermes call is needed. It uses
+`@solana/web3.js` and its own `PriceUpdateV2` decoder. It does **not** use
+`@pythnetwork/price-service-client`, which npm marks deprecated, nor
+`@pythnetwork/hermes-client`.
 
 ## 9. Integration paths
 
@@ -200,16 +234,27 @@ deprecated, nor `@pythnetwork/hermes-client`.
   program and CPI `resolveMarket` only after `resolve` has written the outcome. pm-AMM's SDK
   notes take `authority` as a plain public key in `initializeMarket` and describe
   `resolveMarket` as authority-only, but they do not say whether a PDA signing through CPI is
-  accepted, and we have **not** verified that the deployed program accepts our PDA. A localnet test against the real pm-AMM
-  program (cloned onto a local validator) will decide it, and the result is published either
+  accepted, and we have **not** verified that the deployed program accepts our PDA. A localnet
+  test against the real pm-AMM program (cloned onto a local validator) will decide it, and the result is published either
   way. Until that test passes, nothing here promises the adapter.
 
-## 10. Testing plan (M1)
+## 10. Tests (M1)
 
-- One localnet test per rejection reason: wrong owner, not a `PriceUpdateV2`, partial
-  verification, wrong feed, resolve before expiry, not the boundary update, after the lag
-  window, future publish time, wide confidence, non-positive price, double settle, and the
-  missed-window case under both policies.
-- Happy paths for YES, NO and an exact tie, plus one test against a real `PriceUpdateV2` captured
-  from devnet.
-- Tests run on a private `solana-test-validator` with preloaded accounts and no network access.
+Counts by suite are in the README. The localnet suite runs on a private `solana-test-validator`
+with preloaded accounts and no network access, and covers:
+
+- one test per rejection reason: wrong owner (system-owned and forged owner), not a
+  `PriceUpdateV2`, partial verification, wrong feed (synthetic and the real snapshot), resolve
+  before expiry, publish before expiry, not the boundary update (later update, `prev ==
+  expiry`, `prev == publish`), after the lag window, future publish time, wide confidence,
+  non-positive price, bad exponent, double settle, and invalid market parameters;
+- the missed-window case under both policies, including `ev_boundary = false` for a bounded-lag
+  settlement;
+- happy paths for YES, NO and an exact tie (NO), exact boundary values (publish at expiry,
+  confidence at the limit, lag window edge), and acceptance of the Pyth Core Compatible owner;
+- K3: one test resolves against a real `PriceUpdateV2` captured from devnet (SOL/USD, publish
+  time 1795865799) and checks its evidence fields;
+- the verifier PASSes real on-chain resolutions over RPC and FAILs tampered copies.
+
+Rust unit tests cover the rules crate and pin the `Resolution` layout; the verifier and the
+`inspect-feed` script have offline tests.
