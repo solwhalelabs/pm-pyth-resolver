@@ -1,5 +1,6 @@
-# Minimal CI for the design stage: offline tests of scripts/inspect-feed. No secrets, no network
-# access needed by the tests. Program build and localnet tests are added with milestone M1.
+# CI: offline tests of scripts/inspect-feed, Rust unit tests, verifier tests, and the localnet
+# integration tests (the program is built with cargo-build-sbf and run on a private
+# solana-test-validator). No secrets, no deploys, no network access needed by the tests.
 name: CI
 on:
   push:
@@ -8,6 +9,9 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+env:
+  AGAVE_VERSION: "4.4.2"
+  HOST_RUST: "1.90.0"
 jobs:
   inspect-feed:
     runs-on: ubuntu-latest
@@ -19,3 +23,48 @@ jobs:
         run: python3 -c "import ast,sys; ast.parse(open('scripts/inspect-feed').read())"
       - name: Offline tests
         run: python3 -m unittest discover -s scripts -p 'test_*.py' -v
+  rust:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Install host Rust
+        run: rustup toolchain install "$HOST_RUST" --profile minimal
+      - name: Unit tests (resolver-core rules and pyth_resolver layout)
+        run: cargo +"$HOST_RUST" test --workspace --locked
+  verifier:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+          cache: npm
+      - run: npm ci
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Verifier tests
+        run: npm run test:cli
+  localnet:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+          cache: npm
+      - name: Install the Solana (Agave) CLI
+        run: |
+          curl -sSfL --retry 3 "https://release.anza.xyz/v${AGAVE_VERSION}/install" -o /tmp/agave-install.sh
+          sh /tmp/agave-install.sh
+          echo "$HOME/.local/share/solana/install/active_release/bin" >> "$GITHUB_PATH"
+      - name: Tool versions
+        run: |
+          solana --version
+          cargo-build-sbf --version
+          solana-test-validator --version
+      - run: npm ci
+      - name: Build the program
+        run: npm run build:program
+      - name: Localnet tests
+        run: npm run test:localnet
