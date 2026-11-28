@@ -1,0 +1,30 @@
+{
+  "name": "pm-pyth-resolver",
+  "private": true,
+  "version": "0.1.0",
+  "description": "On-chain Pyth pull-oracle resolver for binary price markets on Solana, plus the pyth-resolve-verify CLI",
+  "author": "SolWhale Labs (https://github.com/solwhalelabs)",
+  "license": "MIT",
+  "bin": {
+    "pyth-resolve-verify": "cli/pyth-resolve-verify.ts"
+  },
+  "scripts": {
+    "build:program": "bash scripts/build-program.sh",
+    "test:core": "cargo test -p resolver-core",
+    "test:program-host": "cargo test -p pyth_resolver",
+    "test:cli": "tsx --test cli/test/*.test.ts",
+    "test:localnet": "tsx --test --test-force-exit --test-concurrency=1 tests/localnet.test.ts",
+    "test:inspect-feed": "python3 -m unittest discover -s scripts -p 'test_*.py'",
+    "test": "npm run test:core && npm run test:program-host && npm run test:cli && npm run test:localnet && npm run test:inspect-feed",
+    "typecheck": "tsc --noEmit -p .",
+    "verify": "tsx cli/pyth-resolve-verify.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2"
+  },
+  "dependencies": {
+    "@solana/web3.js": "^1.98.4"
+  }
+}
