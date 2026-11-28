@@ -229,14 +229,31 @@ and the verifier assumes it. Because the evidence is on-chain, no Hermes call is
 - **Read path:** a host program reads the `Resolution` account (fixed layout, owner check, PDA
   check) and settles itself once `status = Resolved`. A minimal reference host market is planned
   for M2.
-- **pm-AMM authority-adapter path — UNVERIFIED.** pm-AMM accepts `resolveMarket` only from the
-  market authority. An adapter would create markets whose authority is a PDA of an adapter
-  program and CPI `resolveMarket` only after `resolve` has written the outcome. pm-AMM's SDK
-  notes take `authority` as a plain public key in `initializeMarket` and describe
-  `resolveMarket` as authority-only, but they do not say whether a PDA signing through CPI is
-  accepted, and we have **not** verified that the deployed program accepts our PDA. A localnet
-  test against the real pm-AMM program (cloned onto a local validator) will decide it, and the result is published either
-  way. Until that test passes, nothing here promises the adapter.
+- **pm-AMM authority-adapter path: verified on localnet against the devnet pm-AMM snapshot of
+  28 Nov 2026 (feasibility only; the adapter itself is not built).** pm-AMM accepts
+  `resolveMarket` only from the market authority. A throwaway probe program (not part of this
+  repository) ran against a local validator holding the real pm-AMM program cloned read-only
+  from devnet, with nothing sent to devnet. A PDA derived from the probe program was accepted as
+  `market.authority` when the market was created by CPI (`initializeMarket`, PDA signing with
+  `invoke_signed`), and the same PDA then resolved that market through a CPI to `resolveMarket`
+  (the market ended `resolved = true`). A random keypair calling `resolveMarket` directly was
+  still rejected with `Unauthorized`, so the PDA's signature is what satisfies the check.
+  Constraints found:
+  - The authority PDA must stay **System-owned with no data**. pm-AMM's `initializeMarket` uses
+    the authority as the rent payer (about 0.04 SOL per market for the market account, the two
+    mints, the vault and the metadata accounts). A PDA assigned to another program failed at
+    create with `ExternalAccountLamportSpend`. Any adapter state (the Pyth check, a market
+    registry) therefore has to live in separate program-owned accounts.
+  - pm-AMM has **no set-authority instruction**, so a market created with a keypair authority
+    cannot be handed to a PDA later; the adapter must create the markets.
+  - pm-AMM requires markets to last **at least 300 s** (a 60 s market fails with
+    `InvalidDuration`).
+  - **Not tested:** the creator-fee path (pm-AMM's `swap` expects the creator fee token account
+    to be owned by `market.authority`, so a PDA authority would need its own token account) and
+    the full adapter (verifying a Pyth price before issuing the CPI, and running against
+    mainnet pm-AMM).
+  - pm-AMM is an **upgradeable** program. The result applies to the snapshot of 28 Nov 2026;
+    re-run the test before relying on it.
 
 ## 10. Tests (M1)
 

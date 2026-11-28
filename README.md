@@ -40,7 +40,9 @@ outcome **and the evidence it used** into a `Resolution` account that any host p
 - No verifiable-build hash yet (planned for M2).
 - The Pyth Core Compatible receiver is accepted by owner id, but tested only with a preloaded
   account, not with that receiver program running.
-- Integration with pm-AMM through a PDA authority is **unverified**; see
+- The pm-AMM authority-adapter is not built. A localnet probe showed that pm-AMM accepts a PDA
+  of another program as market authority and lets it resolve via CPI (devnet snapshot of
+  28 Nov 2026), with constraints; the creator-fee path and the full adapter are untested. See
   [DESIGN.md](DESIGN.md) section 9.
 - No Anchor IDL is committed; the tests use a small hand-written client (`tests/client.ts`).
 
@@ -157,7 +159,7 @@ scripts/inspect-feed [ACCOUNT] [EXPIRY_UNIX] [--rpc URL]   # or set SOLANA_RPC_U
 | Milestone | Target date | Scope |
 | --- | --- | --- |
 | M1 | 11 Dec 2026 | Program, the six checks and the evidence snapshot, localnet tests, verifier skeleton. This repository today. |
-| M2 | 18 Dec 2026 | Devnet deployment and program ID; full `pyth-resolve-verify` including price-history checks; a reference host market; the pm-AMM authority-adapter feasibility test, published either way; verifiable-build hash |
+| M2 | 18 Dec 2026 | Devnet deployment and program ID; full `pyth-resolve-verify` including price-history checks; a reference host market; the pm-AMM authority adapter (feasibility already shown on localnet, see DESIGN.md section 9); verifiable-build hash |
 | M3 | 23 Dec 2026 | Integration guide with a worked example, recorded demo, v0.1.0 tag |
 
 Dates are plans. Progress is visible in the commit history.
