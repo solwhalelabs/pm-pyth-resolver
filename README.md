@@ -1,5 +1,7 @@
 # pm-pyth-resolver
 
+[![CI](https://github.com/solwhalelabs/pm-pyth-resolver/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/solwhalelabs/pm-pyth-resolver/actions/workflows/ci.yml)
+
 **Status: design stage. The program is not yet implemented. Work started on 28 Nov 2026.**
 
 pm-pyth-resolver is a planned MIT-licensed Solana program that settles binary

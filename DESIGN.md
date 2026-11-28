@@ -171,9 +171,10 @@ Pro API key). The resolver never treats a stale account as valid: it is rejected
 ## 7. Toolchain
 
 `pyth-solana-receiver-sdk` 1.x depends on `anchor-lang ^0.32.1`; 2.0.0 depends on
-`anchor-lang ^1.0.2` (crates.io, checked 28 Nov 2026). The program will use **Anchor 0.32.x with
-SDK 1.x, or Anchor 1.x with SDK 2.0.0**, decided on the first build and recorded here and in
-`Cargo.lock`. Anchor 0.30 is not compatible with either SDK line.
+`anchor-lang ^1.0.2` (crates.io, checked 28 Nov 2026). The program will use **Anchor 1.2.2** and
+**pyth-solana-receiver-sdk 2.0.0** (crates.io: SDK 2.0.0 depends on `anchor-lang ^1.0.2`; 1.2.2
+satisfies that range), on the Solana CLI / Agave toolchain, recorded in `Cargo.lock`. Anchor 0.30
+is not compatible.
 
 ## 8. Verifier: `pyth-resolve-verify` (M2)
 
