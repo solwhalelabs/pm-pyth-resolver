@@ -1,0 +1,139 @@
+#!/usr/bin/env python3
+"""inspect-feed: read-only decoder for a Pyth PriceUpdateV2 account on Solana.
+
+Prints the fields the pm-pyth-resolver rules depend on (owner, verification level, feed id,
+price, confidence ratio, publish_time, prev_publish_time, posted_slot) and, if an expiry is
+given, whether the account satisfies the boundary rule prev_publish_time < expiry <= publish_time.
+
+No keys, no writes, standard library only.
+
+Usage:
+  scripts/inspect-feed [ACCOUNT] [EXPIRY_UNIX] [--rpc URL]
+  SOLANA_RPC_URL=https://... scripts/inspect-feed ACCOUNT
+
+The RPC URL comes from --rpc, else $SOLANA_RPC_URL, else the public devnet endpoint. The URL is
+never printed (it may carry an API key). ACCOUNT defaults to the devnet SOL/USD price feed
+account (shard 0).
+
+Layout: 8-byte Anchor discriminator, 32-byte write_authority, VerificationLevel (Full = 0x01;
+Partial = 0x00 + u8 num_signatures), then PriceFeedMessage: feed_id[32], price i64, conf u64,
+exponent i32, publish_time i64, prev_publish_time i64, ema_price i64, ema_conf u64, then
+posted_slot u64.
+"""
+import base64
+import json
+import os
+import struct
+import sys
+import time
+import urllib.request
+
+PUBLIC_DEVNET_RPC = "https://api.devnet.solana.com"
+DEFAULT_ACCOUNT = "7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwaeKvJ1pjLiE"  # devnet SOL/USD, shard 0
+PYTH_RECEIVER = "rec5EKMGg6MxZYaMdyBfgwp4d5rB9T1VQH5pJv5LtFJ"
+DISCRIMINATOR = bytes.fromhex("22f123639d7ef4cd")  # sha256("account:PriceUpdateV2")[:8]
+
+
+class DecodeError(ValueError):
+    pass
+
+
+def decode(data: bytes) -> dict:
+    """Decode PriceUpdateV2 bytes. Raises DecodeError on anything that is not one."""
+    if len(data) < 8 or data[:8] != DISCRIMINATOR:
+        raise DecodeError("not a PriceUpdateV2 account (discriminator)")
+    if len(data) < 41:
+        raise DecodeError(f"too short: {len(data)} bytes")
+    level = data[40]
+    if level == 1:
+        o, full = 41, True
+    elif level == 0:
+        o, full = 42, False
+    else:
+        raise DecodeError(f"unknown verification level {level}")
+    if len(data) < o + 92:
+        raise DecodeError(f"too short: {len(data)} bytes, need {o + 92}")
+    feed = data[o:o + 32].hex()
+    o += 32
+    price, conf, expo, pub, prev = struct.unpack_from("<qQiqq", data, o)
+    o += 36
+    ema_price, ema_conf, posted = struct.unpack_from("<qQQ", data, o)
+    return {
+        "verification": "Full" if full else "Partial",
+        "feed_id": feed,
+        "price": price,
+        "conf": conf,
+        "exponent": expo,
+        "publish_time": pub,
+        "prev_publish_time": prev,
+        "ema_price": ema_price,
+        "ema_conf": ema_conf,
+        "posted_slot": posted,
+    }
+
+
+def boundary_ok(d: dict, expiry: int) -> bool:
+    """Pyth's rule for the single update at moment t: prev_publish_time < t <= publish_time."""
+    return d["prev_publish_time"] < expiry <= d["publish_time"]
+
+
+def conf_ratio_bps(d: dict) -> float:
+    return d["conf"] * 10000 / abs(d["price"]) if d["price"] else float("inf")
+
+
+def report(owner: str, d: dict, now: int, expiry=None) -> list:
+    scale = 10 ** d["exponent"]
+    lines = [
+        f"owner_is_receiver={owner == PYTH_RECEIVER} verification={d['verification']} feed_id={d['feed_id'][:16]}...",
+        f"price={d['price'] * scale:.6f} conf={d['conf'] * scale:.6f} conf_ratio_bps={conf_ratio_bps(d):.2f}",
+        f"publish_time={d['publish_time']} prev_publish_time={d['prev_publish_time']} "
+        f"gap_s={d['publish_time'] - d['prev_publish_time']} age_s={now - d['publish_time']} posted_slot={d['posted_slot']}",
+    ]
+    if expiry is not None:
+        lines.append(f"boundary rule prev < {expiry} <= publish: {boundary_ok(d, expiry)}")
+    return lines
+
+
+def fetch(rpc: str, account: str):
+    body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "getAccountInfo",
+                       "params": [account, {"encoding": "base64", "commitment": "confirmed"}]}).encode()
+    req = urllib.request.Request(rpc, data=body, headers={"content-type": "application/json"})
+    with urllib.request.urlopen(req, timeout=20) as r:
+        res = json.load(r)
+    if "error" in res:
+        raise RuntimeError(f"RPC error: {res['error'].get('message', res['error'])}")
+    v = res["result"]["value"]
+    if v is None:
+        raise RuntimeError(f"account {account} not found")
+    return v["owner"], base64.b64decode(v["data"][0])
+
+
+def main(argv) -> int:
+    args, rpc = [], None
+    it = iter(argv)
+    for a in it:
+        if a == "--rpc":
+            rpc = next(it, None)
+            if not rpc:
+                print("--rpc needs a URL", file=sys.stderr)
+                return 2
+        elif a in ("-h", "--help"):
+            print(__doc__)
+            return 0
+        else:
+            args.append(a)
+    rpc = rpc or os.environ.get("SOLANA_RPC_URL") or PUBLIC_DEVNET_RPC
+    account = args[0] if args else DEFAULT_ACCOUNT
+    expiry = int(args[1]) if len(args) > 1 else None
+    try:
+        owner, data = fetch(rpc, account)
+        d = decode(data)
+    except (DecodeError, RuntimeError, OSError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
+    print("\n".join(report(owner, d, int(time.time()), expiry)))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

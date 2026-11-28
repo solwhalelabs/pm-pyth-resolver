@@ -1,0 +1,14 @@
+# Build output
+target/
+node_modules/
+__pycache__/
+*.pyc
+# Local validator state
+.localnet/
+test-ledger/
+# Keypairs and secrets never belong in this repository
+*.keypair.json
+*-keypair.json
+keys/
+.env
+.env.*

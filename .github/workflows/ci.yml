@@ -1,0 +1,21 @@
+# Minimal CI for the design stage: offline tests of scripts/inspect-feed. No secrets, no network
+# access needed by the tests. Program build and localnet tests are added with milestone M1.
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  inspect-feed:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Python version
+        run: python3 --version
+      - name: Syntax check
+        run: python3 -c "import ast,sys; ast.parse(open('scripts/inspect-feed').read())"
+      - name: Offline tests
+        run: python3 -m unittest discover -s scripts -p 'test_*.py' -v
