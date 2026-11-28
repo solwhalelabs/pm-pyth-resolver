@@ -1,0 +1,8 @@
+[package]
+name = "resolver-core"
+version = "0.1.0"
+edition = "2021"
+description = "Pure, dependency-free validation and outcome rules shared by the pyth_resolver program and its tests"
+license = "MIT"
+
+[dependencies]
