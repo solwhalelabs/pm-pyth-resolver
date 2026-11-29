@@ -14,7 +14,7 @@ SolWhale Labs (individual applicant, Cyprus)
 
 **Primary Contact (name, email, Telegram/X)**
 
-SolWhale Labs, 58av4qa1@mail.grokbot.com, X [@sks1578](https://x.com/sks1578)
+SolWhale Labs, support@solwhalelabs.com, X [@sks1578](https://x.com/sks1578)
 
 **Total Amount Requested (USD)**
 
